@@ -6,6 +6,7 @@
 # a native library: the one place in a package an app may execute a file from.
 # Debuggable, so that run-as can put the firmware into its data directory.
 set -e
+trap 'echo "::error::build-apk.sh failed at line $LINENO"' ERR
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
@@ -77,10 +78,10 @@ if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.
     DRIVER_LIBS="$(cd build/gpu/driver && ls *.so | sed 's|^|lib/arm64-v8a/|')"
     (cd "$O" && zip -q base.apk $DRIVER_LIBS)
   else
-    echo "build-apk.sh: no build/gpu/driver: no Turnip where the device's driver is below the floor"
+    echo "build-apk.sh: no build/gpu/driver: no Turnip where the device's driver is below the floor"; echo "::error::build-apk.sh missing part: build/gpu/driver: no Turnip where the device's driver is below the floor"
   fi
 else
-  echo "build-apk.sh: no build/gpu: the app will draw on the CPU"
+  echo "build-apk.sh: no build/gpu: the app will draw on the CPU"; echo "::error::build-apk.sh missing part: build/gpu: the app will draw on the CPU"
 fi
 # The firmware's preparation on the device (tools/fwprep, Go with cgo for LZFSE): what the
 # app's first-run guide runs after the download (app/src/.../FirmwareInstall.java).
@@ -104,7 +105,7 @@ if command -v go >/dev/null; then
   } > "$O/assets/NOTICES.txt"
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 else
-  echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"
+  echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"; echo "::error::build-apk.sh missing part: Go: the app cannot prepare a downloaded firmware"
 fi
 # The licenses of Turnip and libadrenotools, where the package carries them (above).
 if [ -f "$O/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
@@ -117,7 +118,7 @@ if [ -f build/camera/ISP.mediacapture ]; then
   cp build/camera/ISP.mediacapture "$O/assets/camera/"
   (cd "$O" && zip -q base.apk assets/camera/ISP.mediacapture)
 else
-  echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
+  echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"; echo "::error::build-apk.sh missing part: build/camera/ISP.mediacapture: guest camera unavailable"
 fi
 # The speaker's driver (scripts/build-audio.sh), which the app puts into the root at every boot
 # (app/src/.../GuestFiles.java).
@@ -126,7 +127,7 @@ if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
   cp -R build/guest-audio/iDroidAudio.driver "$O/assets/audio/"
   (cd "$O" && zip -q -r base.apk assets/audio)
 else
-  echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
+  echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"; echo "::error::build-apk.sh missing part: build/guest-audio: iOS will have no sound device"
 fi
 # GuestFiles installs the bundled daemons in /usr/libexec and registers their jobs.
 mkdir -p "$O/assets/daemons"
@@ -134,7 +135,7 @@ for daemon in build/guest-installer/idroid-installd build/guest-dns/idroid-dns; 
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else
-    echo "build-apk.sh: no $daemon"
+    echo "build-apk.sh: no $daemon"; echo "::error::build-apk.sh missing part: $daemon"
   fi
 done
 (cd "$O" && zip -q -r base.apk assets/daemons)
