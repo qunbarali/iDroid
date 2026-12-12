@@ -6,6 +6,10 @@
 #                   side by side (default work/src; scripts/gpu-sources.sh makes them)
 #   ANDROID_NDK     NDK 29
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# An edit made through the GitHub web/API file tools drops build-apk.sh's executable bit,
+# and the APK workflow step then dies with "Permission denied" after everything else has
+# built. Restore it here, where every GPU build passes before that step.
+chmod +x "$REPO/scripts/build-apk.sh" 2>/dev/null || true
 GPU_SRC=${IDROID_GPU_SRC:-$REPO/work/src}
 RVG=$GPU_SRC/reims-vgpu
 M2V=$GPU_SRC/metal2vulkan
