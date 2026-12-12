@@ -281,18 +281,22 @@ public final class SetupActivity extends Activity {
         }
 
         boolean kernel = Setup.kernelOk(cpu.pauth);
+        boolean kernelExperimental = Setup.kernelExperimental(cpu.pauth);
         ok &= kernel;
         String release = Setup.kernelRelease();
         String shortRelease = release.split("-")[0];
         String kernelText;
-        if (kernel)
+        if (kernelExperimental)
+            kernelText = getString(R.string.device_kernel_experimental, shortRelease);
+        else if (kernel)
             kernelText = getString(R.string.device_kernel_ok, shortRelease);
         else if (Boolean.TRUE.equals(cpu.pauth))
             kernelText = getString(R.string.device_kernel_bad_pac);
         else
             kernelText = getString(R.string.device_kernel_bad, shortRelease,
-                    "5." + Setup.kernelMinor(cpu.pauth));
-        item(R.string.device_kernel, kernelText, kernel ? GREEN : RED);
+                    Setup.kernelNeeded(cpu.pauth));
+        item(R.string.device_kernel, kernelText,
+                kernelExperimental ? AMBER : kernel ? GREEN : RED);
 
         long mem = Setup.totalMemory(this);
         double gib = mem / (double) (1L << 30);
