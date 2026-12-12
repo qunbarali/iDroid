@@ -22,6 +22,9 @@ public final class KernelVersionTest {
         check(KernelVersion.atLeast("5.10.43-android12-9-00001", 4, 19), "5.10 meets 4.19");
         check(!KernelVersion.experimental("5.10.43-android12-9-00001", Boolean.FALSE),
                 "5.10 is not experimental");
+        check(KernelVersion.experimental("5.4.210-perf+", Boolean.FALSE),
+                "5.4 is allowed but experimental");
+        check(KernelVersion.atLeast("4.19.0", 4, 19), "4.19.0 meets 4.19 exactly");
         check(KernelVersion.atLeast("6.1.75-android14-11", 5, 13), "6.1 meets 5.13");
         check(!KernelVersion.atLeast("5.10.43", 5, 13), "5.10 does not meet 5.13");
 
