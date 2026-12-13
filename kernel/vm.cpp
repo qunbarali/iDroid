@@ -328,8 +328,16 @@ int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, in
   }
   if (!(flags & 1)) note_ro_cache_write(addr, len);
   memobj::on_unmap(addr, len);
-  if (mmap(reinterpret_cast<void*>(addr), len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+  if (mmap(reinterpret_cast<void*>(addr), len, prot,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
+    logf("ikernel: map_anon mmap %#llx+%#llx failed: %s", (unsigned long long)addr,
+         (unsigned long long)len, strerror(errno));
+    // The failed MAP_FIXED may have discarded the reservation: put it back.
+    mmap(reinterpret_cast<void*>(addr), len, PROT_NONE,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    if (flags & 1) mark(addr, len, false);
     return 3;
+  }
   mark(addr, len, true);
   *addr_io = addr;
   ILOG(kVm, "vm_map anon %#llx+%#llx flags %#x prot %d", (unsigned long long)addr,
@@ -417,7 +425,24 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
       (void)!pwrite(fd, reinterpret_cast<void*>(addr + o), kPage, static_cast<off_t>(o));
   }
   const bool ok = mmap(at, len, prot, MAP_SHARED | MAP_FIXED, fd, 0) != MAP_FAILED;
-  if (!ok) mprotect(at, len, prot);
+  if (!ok) {
+    logf("ikernel: make_shareable mmap %#llx+%#llx failed: %s; restoring the mapping",
+         (unsigned long long)addr, (unsigned long long)len, strerror(errno));
+    // The failed MAP_FIXED may have left a hole: restore anonymous memory with the
+    // bytes the file already holds.
+    int rw = prot | PROT_READ | PROT_WRITE;
+    if (mmap(at, len, rw, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) !=
+        MAP_FAILED) {
+      uint64_t done = 0;
+      while (done < len) {
+        ssize_t n = pread(fd, static_cast<char*>(at) + done, len - done,
+                          static_cast<off_t>(done));
+        if (n <= 0) break;
+        done += static_cast<uint64_t>(n);
+      }
+      if (rw != prot) mprotect(at, len, prot);
+    }
+  }
   close(fd);
   g_released_ns = monotonic_ns();
   g_holding = 0;
