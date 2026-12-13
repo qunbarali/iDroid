@@ -138,14 +138,16 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		return nil, fmt.Errorf("no matching D27 profile for the available lenses")
 	}
 	profile["AVCaptureDevices"] = active
-	// Trim the firmware's large initial camera memory pools and turn off Apple-ISP/Neural
+	// Size the firmware's initial camera memory pools for a large sensor: the
+	// 8/24/4 MB trim left cameracaptured unable to create its output at
+	// 4096x3072 ("Output can't be nil" crash loop, OnePlus 8T). Trim and turn off Apple-ISP/Neural
 	// effects (Portrait blur/lighting, SemanticRendering, SoftISP, SmartCamera) that the
 	// Camera2 NV12 passthrough never uses, so cameracaptured fits alongside iOS on 8 GB
 	// phones without pinning hundreds of megabytes or prewarming unused compute shaders.
 	if common, ok := profile["AVCaptureDeviceCommonSettings"].(map[string]any); ok {
 		if _, ok := common["initialMemoryPoolSizeDistributionsMB"].(map[string]any); ok {
 			common["initialMemoryPoolSizeDistributionsMB"] = map[string]any{
-				"Default": 8, "RealTime": 24, "WriteCombine": 4,
+				"Default": 64, "RealTime": 128, "WriteCombine": 32,
 			}
 		}
 		for _, k := range []string{

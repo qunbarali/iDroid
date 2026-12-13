@@ -222,7 +222,10 @@ final class CameraLink implements Closeable {
         if (caps != null) {
             for (int cap : caps)
                 if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE)
-                    return selectSize(sizes, 4096, 3072);
+                    // Cap the sensor geometry: at 4096x3072 one NV12 frame is ~19 MB and
+                    // cameracaptured died building its output ("Output can't be nil")
+                    // on a 48 MP phone (OnePlus 8T). 3264x2448 keeps 8 MP stills.
+                    return selectSize(sizes, 3264, 2448);
         }
         return previewSize(context, sizes);
     }
