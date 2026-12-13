@@ -918,7 +918,9 @@ bool on_write_fault(uint64_t addr) {
       uint64_t lo = m.lo, hi = m.hi;
       int prot = m.orig_prot;
       erase_slot_locked(i);
-      mprotect(reinterpret_cast<void*>(lo), hi - lo, prot);
+      if (mprotect(reinterpret_cast<void*>(lo), hi - lo, prot) != 0)
+        logf("ikernel: on_write_fault mprotect %#llx+%#llx prot %d failed: %s",
+             (unsigned long long)lo, (unsigned long long)(hi - lo), prot, strerror(errno));
       return true;
     }
   }

@@ -866,6 +866,9 @@ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
   if (sig == SIGSEGV) {
     uint64_t fault = reinterpret_cast<uint64_t>(si->si_addr);
     uint64_t page = fault & ~(vm::kPage - 1);
+    uint32_t insn = 0;
+    memcpy(&insn, reinterpret_cast<void*>(m.pc), 4);
+    logf("  insn at pc: %08x", insn);
     logf("  fault page %#llx: allocator says %s", (unsigned long long)page,
          vm::range_in_guest(page, vm::kPage)
              ? (vm::is_free(page, vm::kPage) ? "free" : "used")
@@ -1030,9 +1033,18 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
   // Lazily realize a cross-task mach_vm_map / mach_vm_remap published into this task.
   if (sig == SIGSEGV && memobj::on_remote_fault(reinterpret_cast<uint64_t>(si->si_addr))) return;
   // A write into a write-protected CoW snapshot range: restore writability and retry.
-  if (sig == SIGSEGV && si->si_code == SEGV_ACCERR &&
-      pc != reinterpret_cast<uint64_t>(si->si_addr) &&
-      memobj::on_write_fault(reinterpret_cast<uint64_t>(si->si_addr))) return;
+  // Not only SEGV_ACCERR: on a 4.19 vendor kernel lsd's write into its r--p CoW
+  // snapshot (maps dump: 5004c0000-500540000 r--p mem-*) arrives as SEGV_MAPERR,
+  // and gating on ACCERR crash-looped it. on_write_fault only answers for a
+  // tracked CoW range whose original protection was writable, so trying it for
+  // any guest SIGSEGV is safe.
+  if (sig == SIGSEGV && pc != reinterpret_cast<uint64_t>(si->si_addr) &&
+      memobj::on_write_fault(reinterpret_cast<uint64_t>(si->si_addr))) {
+    if (si->si_code != SEGV_ACCERR)
+      logf("ikernel: CoW write fault at %#llx arrived as si_code %d, not ACCERR; retried",
+           (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr), si->si_code);
+    return;
+  }
   // A fault inside idroid_guest_cas32 (unmapped or read-only guest memory): return -1.
   if ((sig == SIGSEGV || sig == SIGBUS) &&
       pc >= reinterpret_cast<uint64_t>(idroid_guest_cas32_fault_lo) &&
