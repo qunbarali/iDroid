@@ -270,6 +270,25 @@ func padAdded() map[string][]kv {
 	return map[string][]kv{"chosen": append(chosen, kv{"display-scale", vData(u32(2))})}
 }
 
+// What differs on an iPhone SE (2nd generation, 2020; iPhone12,8: A13, board D79AP,
+// BDID 0x10): the chip and board iBoot would fill in, and a panel at @2x (750 x 1334,
+// 375 x 667 points). Its fuse state is the phone's, for the phone's reason: it has
+// SpringBoard, and an activation to be past.
+var seFills = map[string][]byte{
+	"serial-number":           []byte("F2LXJ0NN0D79\x00"),
+	"mlb-serial-number":       []byte("C07D79000000000AB\x00"),
+	"region-info":             []byte("LL/A\x00"),
+	"model-number":            []byte("MX9R2\x00"),
+	"regulatory-model-number": []byte("A2275\x00"),
+	"chip-id":                 u32(0x8030),
+	"board-id":                u32(0x10),
+}
+
+func seAdded() map[string][]kv {
+	chosen := append([]kv{}, phoneAdded["chosen"]...)
+	return map[string][]kv{"chosen": append(chosen, kv{"display-scale", vData(u32(2))})}
+}
+
 var deviceFills map[string][]byte
 var deviceAdded map[string][]kv
 
@@ -384,6 +403,9 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 	}
 	if strings.HasPrefix(cstr(m), "iPad") {
 		deviceFills, deviceAdded = padFills, padAdded()
+	}
+	if cstr(m) == "iPhone12,8" {
+		deviceFills, deviceAdded = seFills, seAdded()
 	}
 	tree := dtToNodes(dt, id)
 	// Only services the kernel implements (or that are harmless when present) are published:

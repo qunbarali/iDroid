@@ -24,6 +24,7 @@ var panels = map[string][3]int{
 	"Watch7,2": {396, 484, 326}, "Watch7,4": {396, 484, 326}, // Series 9, 45 mm
 	"Watch7,5":       {410, 502, 338},   // Ultra 2
 	"MacBookAir10,1": {2560, 1600, 227}, // MacBook Air 13" M1
+	"iPhone12,8": {750, 1334, 326}, // iPhone SE (2nd generation, 2020)
 	// iPad mini (6th generation)
 	"iPad14,1": {1488, 2266, 326}, "iPad14,2": {1488, 2266, 326},
 }
