@@ -22,6 +22,8 @@
 #include <cstddef>
 #include <cerrno>
 #include <cstring>
+#include <string>
+#include <cstdio>
 #include <initializer_list>
 #include <linux/futex.h>
 
@@ -861,6 +863,32 @@ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
          (unsigned long long)(i + 2 < 31 ? m.regs[i + 2] : 0), i + 3,
          (unsigned long long)(i + 3 < 31 ? m.regs[i + 3] : 0));
   log_guest_frames(m.regs[29]);
+  if (sig == SIGSEGV) {
+    uint64_t fault = reinterpret_cast<uint64_t>(si->si_addr);
+    uint64_t page = fault & ~(vm::kPage - 1);
+    logf("  fault page %#llx: allocator says %s", (unsigned long long)page,
+         vm::range_in_guest(page, vm::kPage)
+             ? (vm::is_free(page, vm::kPage) ? "free" : "used")
+             : "outside guest range");
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      char buf[8192];
+      std::string all;
+      ssize_t n;
+      while ((n = read(fd, buf, sizeof buf)) > 0) all.append(buf, n);
+      close(fd);
+      uint64_t lo = fault > 0x200000 ? fault - 0x200000 : 0, hi = fault + 0x200000;
+      size_t pos = 0;
+      while (pos < all.size()) {
+        size_t eol = all.find('\n', pos);
+        if (eol == std::string::npos) eol = all.size();
+        unsigned long long a = 0, b = 0;
+        if (sscanf(all.c_str() + pos, "%llx-%llx", &a, &b) == 2 && b > lo && a < hi)
+          logf("  map %.*s", static_cast<int>(eol - pos), all.c_str() + pos);
+        pos = eol + 1;
+      }
+    }
+  }
   log_crash_messages();
 }
 

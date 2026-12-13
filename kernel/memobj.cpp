@@ -1386,6 +1386,9 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
                  (use_private ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED, fd, static_cast<off_t>(offset));
   close(fd);
   if (r == MAP_FAILED) {
+    logf("ikernel: map_entry mmap %#llx+%#llx (entry %llu) failed: %s",
+         (unsigned long long)addr, (unsigned long long)len, (unsigned long long)index,
+         strerror(errno));
     if (tracked) on_unmap(addr, len);
     vm::release(addr, len);
     return 3;

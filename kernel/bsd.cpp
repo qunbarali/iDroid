@@ -340,7 +340,18 @@ Sys do_mmap(const uint64_t* a) {
                  anon ? -1 : fd, anon ? 0 : off);
   if (r == MAP_FAILED) {
     int e = errno;
-    if (!(flags & d::MAP_FIXED_)) vm::release(addr, len);
+    logf("ikernel: guest mmap %#llx+%#llx prot %d flags %#x fd %d off %#llx failed: %s",
+         (unsigned long long)addr, (unsigned long long)len, prot, flags, fd,
+         (unsigned long long)off, strerror(e));
+    if (!(flags & d::MAP_FIXED_)) {
+      vm::release(addr, len);
+    } else {
+      // A failed MAP_FIXED mmap may already have discarded the mapping it was to
+      // replace, leaving a hole the guest then faults on (lsd's SEGV_MAPERR loop on
+      // a 4.19 kernel). Put an anonymous mapping back with the asked protection.
+      mmap(reinterpret_cast<void*>(addr), len, prot,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    }
     return Sys::fail(d::err(e));
   }
   if (code) {
