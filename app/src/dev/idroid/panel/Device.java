@@ -24,6 +24,19 @@ enum Device {
             new long[] {51588L, 2415919104L, 8388608000L},
             new long[] {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L},
             50_000_000_000L, 1170f / 2532f, 1170),
+    /**
+     * iPhone SE (2nd generation, 2020): A13 on board D79AP, panel 750 x 1334 at @2x.
+     * Same iOS build as the phone (27.2.1 / 24B156), so ikernel's ABI work carries over;
+     * the System volume and device tree are the SE's own. Experimental: not yet booted.
+     */
+    SE("iPhone12,8", "iPhone SE (2020)", "iPhone", "iOS", "27.2.1", "24B156", "se",
+            "https://updates.cdn-apple.com/2026FallFCS/046d09d9-a6d9-45c3-ae57-3b2ba59114de/"
+                    + "iPhone12,8_27.2.1_24B156_Restore.ipsw",
+            10945473766L,
+            new String[] {"Firmware/all_flash/DeviceTree.d79ap.im4p", "141-10458-235.dmg.aea", "141-09924-224.dmg.aea"},
+            new long[] {43419L, 2415919104L, 7985954816L},
+            new long[] {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L},
+            50_000_000_000L, 750f / 1334f, 750),
     /** Apple Watch Series 9, 41 mm. Its firmware has no OS cryptex: the shared cache is on the System volume. */
     WATCH("Watch7,1", "Apple Watch Series 9", "Apple Watch", "watchOS", "27.2", "24S118", "watch",
             "https://updates.cdn-apple.com/2026FallFCS/fullrestores/142-48899/8300757E-0764-4393-ACB8-F3B486BF7D19/"
@@ -105,7 +118,7 @@ enum Device {
      * of the App Store's kind, and room for iDroid's own daemons, which are built for it.
      */
     boolean ios() {
-        return this == PHONE || this == PAD;
+        return this == PHONE || this == SE || this == PAD;
     }
 
     /** The device tree's file name (the download keeps the base name). */
@@ -126,7 +139,7 @@ enum Device {
      * from the nearest to it to the furthest.
      */
     static Device[] listed() {
-        return new Device[] {PHONE, PAD, MAC, WATCH};
+        return new Device[] {PHONE, SE, PAD, MAC, WATCH};
     }
 
     /** Whether this device's firmware is installed (Kernel.hasFirmware, for any device; makes no directory). */
