@@ -113,7 +113,7 @@ final class Kernel {
             // provider installed, it crash-loops ('Output can't be nil', Gpu.java).
             // Remove the provider for this boot so the daemon stays up off-GPU;
             // GuestFiles reinstalls it next boot if a GPU host starts. Camera
-            // preview still needs GPU rendering (Adreno 650 Turnip lacks
+            // preview still needs GPU rendering (Adreno 650 Turnip lacks only
             // storageBuffer8BitAccess, below the translator floor).
             java.io.File isp = new java.io.File(home,
                     "root/System/Library/MediaCapture/ISP.mediacapture");
