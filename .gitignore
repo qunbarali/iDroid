@@ -3,3 +3,4 @@
 __pycache__/
 .DS_Store
 # retrigger: APK build run cancelled before a macOS runner was acquired (2026-12-15)
+# retrigger 2: APK build run cancelled again before a macOS runner was acquired (2026-12-15 23:11 PKT check)
