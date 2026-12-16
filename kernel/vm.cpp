@@ -154,8 +154,9 @@ void reserve_all() {
 
 void reset() {
   memobj::reset_local();
-  mmap(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo, PROT_NONE,
-       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+  if (mmap(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo, PROT_NONE,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+    logf("ikernel: vm reset mmap failed: %s", strerror(errno));
   // (Not memset: untouched pages of the map stay shared with the parent.)
   clear_outside_nesting(kGuestLo, kGuestHi);
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
@@ -170,8 +171,10 @@ void reset_keeping(const Range* kept, int nkept) {
   for (int i = 0; i < nkept; ++i) {
     if (kept[i].lo > cur) {
       if (any_used(cur, kept[i].lo)) {
-        mmap(reinterpret_cast<void*>(cur), kept[i].lo - cur, PROT_NONE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        if (mmap(reinterpret_cast<void*>(cur), kept[i].lo - cur, PROT_NONE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+          logf("ikernel: vm reset_keeping mmap %#llx+%#llx failed: %s", (unsigned long long)cur,
+               (unsigned long long)(kept[i].lo - cur), strerror(errno));
       }
       clear_outside_nesting(cur, kept[i].lo);
     }
@@ -179,8 +182,10 @@ void reset_keeping(const Range* kept, int nkept) {
   }
   if (cur < kGuestHi) {
     if (any_used(cur, kGuestHi)) {
-      mmap(reinterpret_cast<void*>(cur), kGuestHi - cur, PROT_NONE,
-           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+      if (mmap(reinterpret_cast<void*>(cur), kGuestHi - cur, PROT_NONE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+        logf("ikernel: vm reset_keeping mmap %#llx+%#llx failed: %s", (unsigned long long)cur,
+             (unsigned long long)(kGuestHi - cur), strerror(errno));
     }
     clear_outside_nesting(cur, kGuestHi);
   }
@@ -288,8 +293,10 @@ void release(uint64_t addr, uint64_t len) {
   memobj::on_unmap(addr, len);
   note_ro_cache_write(addr, len);
   ILOG(kVm, "release %#llx+%#llx", (unsigned long long)addr, (unsigned long long)len);
-  mmap(reinterpret_cast<void*>(addr), len, PROT_NONE,
-       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+  if (mmap(reinterpret_cast<void*>(addr), len, PROT_NONE,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+    logf("ikernel: vm release mmap %#llx+%#llx failed: %s", (unsigned long long)addr,
+         (unsigned long long)len, strerror(errno));
   mark(addr, len, false);
 }
 
@@ -328,8 +335,16 @@ int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, in
   }
   if (!(flags & 1)) note_ro_cache_write(addr, len);
   memobj::on_unmap(addr, len);
-  if (mmap(reinterpret_cast<void*>(addr), len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+  if (mmap(reinterpret_cast<void*>(addr), len, prot,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
+    logf("ikernel: map_anon mmap %#llx+%#llx failed: %s", (unsigned long long)addr,
+         (unsigned long long)len, strerror(errno));
+    // The failed MAP_FIXED may have discarded the reservation: put it back.
+    mmap(reinterpret_cast<void*>(addr), len, PROT_NONE,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    if (flags & 1) mark(addr, len, false);
     return 3;
+  }
   mark(addr, len, true);
   *addr_io = addr;
   ILOG(kVm, "vm_map anon %#llx+%#llx flags %#x prot %d", (unsigned long long)addr,
@@ -417,7 +432,24 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
       (void)!pwrite(fd, reinterpret_cast<void*>(addr + o), kPage, static_cast<off_t>(o));
   }
   const bool ok = mmap(at, len, prot, MAP_SHARED | MAP_FIXED, fd, 0) != MAP_FAILED;
-  if (!ok) mprotect(at, len, prot);
+  if (!ok) {
+    logf("ikernel: make_shareable mmap %#llx+%#llx failed: %s; restoring the mapping",
+         (unsigned long long)addr, (unsigned long long)len, strerror(errno));
+    // The failed MAP_FIXED may have left a hole: restore anonymous memory with the
+    // bytes the file already holds.
+    int rw = prot | PROT_READ | PROT_WRITE;
+    if (mmap(at, len, rw, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) !=
+        MAP_FAILED) {
+      uint64_t done = 0;
+      while (done < len) {
+        ssize_t n = pread(fd, static_cast<char*>(at) + done, len - done,
+                          static_cast<off_t>(done));
+        if (n <= 0) break;
+        done += static_cast<uint64_t>(n);
+      }
+      if (rw != prot) mprotect(at, len, prot);
+    }
+  }
   close(fd);
   g_released_ns = monotonic_ns();
   g_holding = 0;
@@ -429,8 +461,16 @@ bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
   memobj::on_unmap(dst, len);
   note_ro_cache_write(dst, len);
   // An old size of 0 maps a shared mapping's pages again and leaves the mapping where it is.
-  return mremap(reinterpret_cast<void*>(src), 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
-                reinterpret_cast<void*>(dst)) != MAP_FAILED;
+  if (mremap(reinterpret_cast<void*>(src), 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
+             reinterpret_cast<void*>(dst)) == MAP_FAILED) {
+    logf("ikernel: share_at mremap %#llx+%#llx -> %#llx failed: %s", (unsigned long long)src,
+         (unsigned long long)len, (unsigned long long)dst, strerror(errno));
+    // A failed MREMAP_FIXED may have discarded the destination: put the reservation back.
+    mmap(reinterpret_cast<void*>(dst), len, PROT_NONE,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    return false;
+  }
+  return true;
 }
 
 bool write_held(uint64_t addr) {

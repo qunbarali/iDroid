@@ -84,7 +84,7 @@ The in-app setup guide checks your device automatically. See
 | Requirement | Details |
 | --- | --- |
 | **Processor** | arm64 with LSE atomics |
-| **Kernel** | Linux 5.13 or later (5.10 on some devices) |
+| **Kernel** | Linux 5.13 or later where the processor has PAuth; experimentally 4.19 or later where it has none (for example the OnePlus 8T on Android 13, whose stock kernel is 4.19) |
 | **Memory** | 8 GB RAM |
 | **Free storage** | 50 GB free (less when using a local IPSW file) |
 | **GPU** | Optional — Vulkan hardware rendering on supported GPUs (Qualcomm Adreno); falls back to CPU rendering otherwise |

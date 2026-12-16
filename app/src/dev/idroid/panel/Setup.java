@@ -146,17 +146,23 @@ final class Setup {
     }
 
     /**
-     * The Linux release ikernel needs, as 5.x: 5.13 where the processor has pointer
-     * authentication (PR_PAC_SET_ENABLED_KEYS turns its keys off), 5.10 otherwise: what else
-     * ikernel uses is older (pidfd_getfd, 5.6, with a fallback). Unknown counts as 5.13:
-     * that is the version the fallback below needs. Not tried below 6.1.
+     * The Linux release ikernel needs: 5.13 where the processor has pointer authentication
+     * (PR_PAC_SET_ENABLED_KEYS turns its keys off), and, experimentally, 4.19 otherwise.
+     * The OnePlus 8T (Snapdragon 865, no PAuth) on Android 13 is the target of the lower
+     * floor: stock OxygenOS 13 still ships a 4.19 kernel there. What ikernel uses from
+     * after 4.19 has a fallback (pidfd_getfd reopens through /proc, MADV_POPULATE_WRITE
+     * falls back to asking the mappings, and an unprivileged SO_BINDTODEVICE failure is
+     * covered by turning non-loopback peers away on accept), and the rest is 4.19 or older
+     * (MAP_FIXED_NOREPLACE is the newest of it, 4.17). Unknown PAuth counts as 5.13: that
+     * is the version the fallback below needs. Kernels below 5.10 are not yet proven by a
+     * boot, so the guide marks them experimental (kernelExperimental).
      */
-    static int kernelMinor(Boolean pauth) {
-        return Boolean.FALSE.equals(pauth) ? 10 : 13;
+    static String kernelNeeded(Boolean pauth) {
+        return KernelVersion.needed(pauth);
     }
 
     static boolean kernelOk(Boolean pauth) {
-        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
+        if (Boolean.FALSE.equals(pauth)) return KernelVersion.atLeast(kernelRelease(), 4, 19);
         // 5.13+, or a kernel with the prctl backported (Android 5.10 GKI). No key is
         // selected, so this process's key state does not change.
         try {
@@ -166,18 +172,13 @@ final class Setup {
             // Where the features could not be read, a failed probe is not proof of a PAuth
             // CPU: a non-PAuth 5.13 kernel passes this probe with EINVAL too. Keep the
             // version fallback there; a known-PAuth CPU with no prctl is a real failure.
-            return pauth == null && kernelVersionOk(kernelMinor(true));
+            return pauth == null && KernelVersion.atLeast(kernelRelease(), 5, 13);
         }
     }
 
-    private static boolean kernelVersionOk(int minor) {
-        String[] v = kernelRelease().split("[.-]");
-        try {
-            int major = Integer.parseInt(v[0]), vminor = Integer.parseInt(v[1]);
-            return major > 5 || (major == 5 && vminor >= minor);
-        } catch (RuntimeException e) {
-            return true;
-        }
+    /** Allowed only by the experimental 4.19 floor: below the 5.10 floor used before it. */
+    static boolean kernelExperimental(Boolean pauth) {
+        return KernelVersion.experimental(kernelRelease(), pauth);
     }
 
     static long totalMemory(Context c) {

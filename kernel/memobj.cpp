@@ -47,6 +47,35 @@ constexpr uint64_t kRemoteHi = 0x4f0000000ull;
 constexpr uint64_t kCowMinSize = 64 * 1024;  // minimum size for zero-copy CoW snapshots
 constexpr uint64_t kHostPage = 4096;
 
+// A failed mmap(MAP_FIXED) over guest memory may already have discarded the mapping it
+// was to replace, leaving a hole the guest then faults on with SEGV_MAPERR (lsd's crash
+// loop on a 4.19 kernel: the snapshot mmap failed, the fallback copy wrote into the hole
+// and failed, and lsd dereferenced its heap buffer). Put an anonymous mapping back, with
+// the snapshot's bytes where a backing fd holds them, and say why the mmap failed.
+void restore_mapping(const char* what, uint64_t addr, uint64_t len, int prot, int fd = -1) {
+  int e = errno;
+  logf("ikernel: %s mmap %#llx+%#llx failed: %s; restoring the mapping", what,
+       (unsigned long long)addr, (unsigned long long)len, strerror(e));
+  int rw = prot | PROT_READ | PROT_WRITE;
+  void* r = mmap(reinterpret_cast<void*>(addr), len, rw,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+  if (r == MAP_FAILED) {
+    logf("ikernel: %s restore %#llx+%#llx failed: %s", what, (unsigned long long)addr,
+         (unsigned long long)len, strerror(errno));
+    return;
+  }
+  if (fd >= 0) {
+    uint64_t done = 0;
+    while (done < len) {
+      ssize_t n = pread(fd, reinterpret_cast<char*>(addr) + done, len - done,
+                        static_cast<off_t>(done));
+      if (n <= 0) break;
+      done += static_cast<uint64_t>(n);
+    }
+  }
+  if (rw != prot) mprotect(reinterpret_cast<void*>(addr), len, prot);
+}
+
 struct RemoteMap {
   // 0 = free, 1 = pending (holds +1 ref on entry_id), 2 = busy (realizing/cancelling/trimming),
   // 3 = initializing under g->lock.
@@ -839,7 +868,7 @@ void commit_cow_guard(uint64_t addr, uint64_t len, int idx, int fd, int orig_pro
   void* r = mmap(reinterpret_cast<void*>(addr), len, ro_prot, MAP_PRIVATE | MAP_FIXED, fd, 0);
   if (r == MAP_FAILED) {
     erase_slot_locked(slot);
-    if (orig_prot & PROT_WRITE) mprotect(reinterpret_cast<void*>(addr), len, orig_prot);
+    restore_mapping("commit_cow_guard", addr, len, orig_prot, fd);
     return;
   }
   g_local[slot].entry_id = idx;
@@ -889,7 +918,9 @@ bool on_write_fault(uint64_t addr) {
       uint64_t lo = m.lo, hi = m.hi;
       int prot = m.orig_prot;
       erase_slot_locked(i);
-      mprotect(reinterpret_cast<void*>(lo), hi - lo, prot);
+      if (mprotect(reinterpret_cast<void*>(lo), hi - lo, prot) != 0)
+        logf("ikernel: on_write_fault mprotect %#llx+%#llx prot %d failed: %s",
+             (unsigned long long)lo, (unsigned long long)(hi - lo), prot, strerror(errno));
       return true;
     }
   }
@@ -1129,6 +1160,7 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
               mapped_ok = true;
             } else {
               remove_overlap_locked(dst, dst + size);
+              restore_mapping("vm_copy snapshot", dst, size, dst_prot);
             }
           }
         }
@@ -1172,6 +1204,7 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
               dst_ok = true;
             } else {
               remove_overlap_locked(dst, dst + size);
+              restore_mapping("vm_copy snapshot", dst, size, dst_prot);
             }
           }
         }
@@ -1291,6 +1324,7 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
       }
       if (mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE,
                MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED) {
+        restore_mapping("make_entry share", addr, len, PROT_READ | PROT_WRITE, fd);
         close(fd);
         port_gone(static_cast<uint64_t>(idx));
         return 1;
@@ -1354,6 +1388,9 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
                  (use_private ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED, fd, static_cast<off_t>(offset));
   close(fd);
   if (r == MAP_FAILED) {
+    logf("ikernel: map_entry mmap %#llx+%#llx (entry %llu) failed: %s",
+         (unsigned long long)addr, (unsigned long long)len, (unsigned long long)index,
+         strerror(errno));
     if (tracked) on_unmap(addr, len);
     vm::release(addr, len);
     return 3;
@@ -1444,7 +1481,10 @@ int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint6
     // Anonymous memory: a copy (sharing would need the source moved into a file).
     if (!copy) ILOG(kMissing, "mach_vm_remap %#llx: shared remap of anonymous memory done as a copy",
                     (unsigned long long)src);
-    mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
+      restore_mapping("remap copy", addr, len, PROT_READ | PROT_WRITE);
+    }
     safe_copy_from_guest(reinterpret_cast<void*>(addr), start, len, -1);
     mprotect(reinterpret_cast<void*>(addr), len, mi.prot);
   }

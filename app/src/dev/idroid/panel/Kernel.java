@@ -109,6 +109,15 @@ final class Kernel {
             // and replaced by a later one of the same name in ikernel.args.
             cmd.add("--guest-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
+            // No GPU host: cameracaptured's Metal device is nil and, with an ISP
+            // provider installed, it crash-loops ('Output can't be nil', Gpu.java).
+            // Remove the provider for this boot so the daemon stays up off-GPU;
+            // GuestFiles reinstalls it next boot if a GPU host starts. Camera
+            // preview still needs GPU rendering (Adreno 650 Turnip lacks only
+            // storageBuffer8BitAccess, below the translator floor today).
+            java.io.File isp = new java.io.File(home,
+                    "root/System/Library/MediaCapture/ISP.mediacapture");
+            if (isp.isFile()) isp.delete();
         }
         if (override == null && port != PanelLink.PORT) {
             cmd.add("--panel-port");

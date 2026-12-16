@@ -1,0 +1,233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Qunbar Ayyaz <qunbarali.qa@gmail.com>
+Date: Wed, 16 Dec 2026 03:04:19 +0000
+Subject: [PATCH] storageBuffer8BitAccess leaves the floor: Turnip on Adreno
+ 650 is above it
+
+VkPhysicalDeviceVulkan12Features.storageBuffer8BitAccess becomes an
+enable-where-reported feature, as logicOp and dualSrcBlend already
+are. It is the only feature Turnip on the Adreno 650 (OnePlus 8T)
+lacks; the floor refused the whole device for it, so iOS drew on the
+CPU and cameracaptured crash-looped with no Metal device.
+
+The translator already handles its absence: Units::storage_on
+declares no 8-bit narrow view, a sub-word load reads its word and a
+sub-word store joins its word by atomics (narrow-view tests cover
+the no-8-bit profile). No pipeline is refused for it.
+
+The runtime-floor profile, its README table and the profile
+generator state the feature as optional, and a floor-shaped device
+without it is above the floor.
+
+Upstream-Status: Pending
+Signed-off-by: Qunbar Ayyaz <qunbarali.qa@gmail.com>
+---
+ crates/metal2vulkan-runtime/README.md         | 11 +++++-
+ crates/metal2vulkan-runtime/src/floor.rs      | 13 +++++--
+ .../metal2vulkan-runtime/src/tests/floor.rs   | 36 +++++++++++++++----
+ .../profiles/runtime-floor.json               |  1 -
+ .../metal2vulkan/src/tests/engine_access.rs   |  7 ++--
+ .../regen_device_profiles.py                  |  2 +-
+ 6 files changed, 56 insertions(+), 14 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index 23ae3f369de5fc4a27f8d8ed1ea2164dd107763f..0192cdb9877acebee72b44225f299395ebd023a6 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -7230,7 +7230,6 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
+ | `shaderInt16` | `VkPhysicalDeviceFeatures` | `short` and `ushort` in shaders |
+ | `shaderInt8` | `VkPhysicalDeviceVulkan12Features` | `char` and `uchar` in shaders |
+ | `storageBuffer16BitAccess` | `VkPhysicalDeviceVulkan11Features` | 16-bit values in buffers |
+-| `storageBuffer8BitAccess` | `VkPhysicalDeviceVulkan12Features` | 8-bit values in buffers |
+ | `scalarBlockLayout` | `VkPhysicalDeviceVulkan12Features` | buffer and push-constant blocks laid out as Metal lays them, where std430 cannot |
+ | `uniformBufferStandardLayout` | `VkPhysicalDeviceVulkan12Features` | uniform blocks in std430 layout |
+ | `vulkanMemoryModel` | `VkPhysicalDeviceVulkan12Features` | the translator's atomics and barriers |
+@@ -7419,6 +7418,16 @@ function the extended-range blends that would take it.
+ |---|---|---|
+ | `dualSrcBlend` | `VkPhysicalDeviceFeatures` | a fragment function's second output for colour attachment 0 (`[[color(0), index(1)]]`) as the blend's second source (`Source1Color`, `Source1Alpha` and their complements) |
+ 
++### 8-bit storage buffers
++
++8-bit values in storage buffers are read and written through a typed narrow view where the
++device reports the feature below. Elsewhere (Turnip on Adreno 650) no 8-bit view is declared:
++a sub-word load reads its word and a sub-word store joins its word by atomics.
++
++| 8-bit storage feature | Structure | Used for |
++|---|---|---|
++| `storageBuffer8BitAccess` | `VkPhysicalDeviceVulkan12Features` | 8-bit values in buffers through a typed narrow view |
++
+ ### Quad control
+ 
+ A fragment function whose group operations read, combine or count other lanes has one form: its
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index d79f34a94f254229b57aba0740be382467e0c277..339362b973a211d24ab7dc9a8e02e917db47376d 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -642,14 +642,13 @@ pub(crate) const REQUIRED: &[Feature] = &[
+     // A gather at an offset the shader computes, as Metal's `gather` takes one. Vulkan 1.4
+     // requires it of every device.
+     feature!(core.shader_image_gather_extended => ShaderImageGatherExtended),
+-    // The translator's shaders: 8-, 16- and 64-bit integers, 8- and 16-bit values in buffers,
++    // The translator's shaders: 8-, 16- and 64-bit integers, 16-bit values in buffers (8-bit: STORAGE_8BIT),
+     // scalar and std430 layout of buffer, uniform and push-constant blocks, and the Vulkan memory
+     // model with device scope for atomics and barriers. Threadgroup memory is implicitly laid
+     // out (plain arrays and scalars), which needs no feature.
+     feature!(core.shader_int16 => ShaderInt16),
+     feature!(vulkan12.shader_int8 => ShaderInt8),
+     feature!(vulkan11.storage_buffer16_bit_access => StorageBuffer16BitAccess),
+-    feature!(vulkan12.storage_buffer8_bit_access => StorageBuffer8BitAccess),
+     feature!(vulkan12.scalar_block_layout => ScalarBlockLayout),
+     feature!(vulkan12.uniform_buffer_standard_layout => UniformBufferStandardLayout),
+     feature!(vulkan12.vulkan_memory_model => VulkanMemoryModel),
+@@ -808,6 +807,14 @@ pub(crate) const LOGIC_OPS: &[Feature] = &[feature!(core.logic_op => LogicOp)];
+ pub(crate) const DUAL_SOURCE_BLENDS: &[Feature] =
+     &[feature!(core.dual_src_blend => DualSrcBlend)];
+ 
++/// The feature device creation enables where the device reports it, for 8-bit values in
++/// storage buffers through a typed narrow view (`u8[]`). On a device without it (Turnip on
++/// Adreno 650) the translator declares no 8-bit view: a sub-word load reads its word, and a
++/// sub-word store joins its word by atomics, as the narrow-view tests already cover
++/// (`memory::leaf::Units::storage_on`). No answer chooses a second form.
++pub(crate) const STORAGE_8BIT: &[Feature] =
++    &[feature!(vulkan12.storage_buffer8_bit_access => StorageBuffer8BitAccess)];
++
+ /// The feature of the attachment feedback loop ([`ATTACHMENT_READ_EXTENSIONS`]): enabled where the
+ /// device reads attachments and reports it, and not otherwise; a device that reads attachments
+ /// without it reads through a copy of the image.
+@@ -1021,6 +1028,7 @@ pub(crate) const ENABLED: &[&[Feature]] = &[
+     OPTIONAL,
+     LOGIC_OPS,
+     DUAL_SOURCE_BLENDS,
++    STORAGE_8BIT,
+     ATTACHMENT_READS,
+     RASTER_ORDER,
+     STEP_RATES,
+@@ -1694,6 +1702,7 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+     for feature in (OPTIONAL.iter().chain(PORTABILITY_STATED))
+         .chain(LOGIC_OPS)
+         .chain(DUAL_SOURCE_BLENDS)
++        .chain(STORAGE_8BIT)
+         .chain(STEP_RATES)
+         .chain(MIN_LOD_CLAMPS)
+         .chain(FILL_MODES)
+diff --git a/crates/metal2vulkan-runtime/src/tests/floor.rs b/crates/metal2vulkan-runtime/src/tests/floor.rs
+index aab6ed217cf7575c9df46de3878c698432b8cd0d..9b1983cd87384b7c8eb02d3d15781c33aef1a03e 100644
+--- a/crates/metal2vulkan-runtime/src/tests/floor.rs
++++ b/crates/metal2vulkan-runtime/src/tests/floor.rs
+@@ -14,7 +14,7 @@ use crate::floor::{
+     OPTIONAL_EXTENSIONS,
+     OPTIONAL_INSTANCE_EXTENSIONS, PIPELINE_ROBUSTNESS, PIXEL_INTERLOCK, PORTABILITY,
+     PORTABILITY_STATED, PRIVATE_MEMORY, QUAD_CONTROL, REQUIRED, RING_MEMORY, SHARED_MEMORY,
+-    STEP_RATES, TESS_POINT_SIZES, TIMESTAMP_BITS, TIME_DOMAINS, VERSION, VERTEX_STORES,
++    STEP_RATES, STORAGE_8BIT, TESS_POINT_SIZES, TIMESTAMP_BITS, TIME_DOMAINS, VERSION, VERTEX_STORES,
+     VIEWPORT_INDEX,
+ };
+ use ash::vk;
+@@ -532,7 +532,7 @@ fn each_missing_feature_is_named() {
+     const V13: &str = "VkPhysicalDeviceVulkan13Features";
+     const CORE: &str = "VkPhysicalDeviceFeatures";
+     type Clear = fn(&mut Features);
+-    let cases: [(Clear, Missing); 58] = [
++    let cases: [(Clear, Missing); 57] = [
+         (
+             |f| f.vulkan12.buffer_device_address = vk::FALSE,
+             feature(V12, "bufferDeviceAddress"),
+@@ -641,10 +641,6 @@ fn each_missing_feature_is_named() {
+             |f| f.vulkan11.storage_buffer16_bit_access = vk::FALSE,
+             feature(V11, "storageBuffer16BitAccess"),
+         ),
+-        (
+-            |f| f.vulkan12.storage_buffer8_bit_access = vk::FALSE,
+-            feature(V12, "storageBuffer8BitAccess"),
+-        ),
+         (
+             |f| f.vulkan12.scalar_block_layout = vk::FALSE,
+             feature(V12, "scalarBlockLayout"),
+@@ -828,6 +824,30 @@ fn a_device_without_logic_operations_or_dual_source_blends_is_above_the_floor()
+     assert!(enabled.features.contains(&VkFeature::DualSrcBlend));
+ }
+ 
++/// A Turnip-on-Adreno-650-shaped device (lacking `storageBuffer8BitAccess`, its only missing
++/// feature) is above the floor, with it left off: the translator declares no 8-bit narrow view
++/// and joins sub-word accesses to their word. Reported, it is enabled.
++#[test]
++fn a_device_without_8bit_storage_access_is_above_the_floor() {
++    use metal2vulkan::device::VkFeature;
++    let mut device = at_the_floor();
++    device.features.vulkan12.storage_buffer8_bit_access = vk::FALSE;
++    let capabilities = decide(&device).unwrap_or_else(|below| panic!("{below}"));
++    assert_eq!(
++        capabilities.features.vulkan12.storage_buffer8_bit_access,
++        vk::FALSE
++    );
++    let enabled = crate::floor::shader_enables(&capabilities);
++    assert!(!enabled.features.contains(&VkFeature::StorageBuffer8BitAccess));
++    let capabilities = decide(&at_the_floor()).unwrap_or_else(|below| panic!("{below}"));
++    assert_eq!(
++        capabilities.features.vulkan12.storage_buffer8_bit_access,
++        vk::TRUE
++    );
++    let enabled = crate::floor::shader_enables(&capabilities);
++    assert!(enabled.features.contains(&VkFeature::StorageBuffer8BitAccess));
++}
++
+ #[test]
+ fn native_nulls_need_no_occupancy_descriptor() {
+     let mut device = at_the_floor();
+@@ -2354,6 +2374,10 @@ fn the_readme_states_the_floor() {
+             ["Dual-source feature", "Structure", "Used for"],
+             DUAL_SOURCE_BLENDS,
+         ),
++        (
++            ["8-bit storage feature", "Structure", "Used for"],
++            STORAGE_8BIT,
++        ),
+         (
+             ["Mesh-stage feature", "Structure", "Used for"],
+             crate::floor::MESH_STAGES,
+diff --git a/crates/metal2vulkan-validation/profiles/runtime-floor.json b/crates/metal2vulkan-validation/profiles/runtime-floor.json
+index 4cd7246fdadc2863b68b43255e7e96f81ef8e4ac..a615677b6fdd8256de8177146cd879873c0e9713 100644
+--- a/crates/metal2vulkan-validation/profiles/runtime-floor.json
++++ b/crates/metal2vulkan-validation/profiles/runtime-floor.json
+@@ -1164,7 +1164,6 @@
+           "shaderStorageTexelBufferArrayNonUniformIndexing": true,
+           "samplerMirrorClampToEdge": true,
+           "shaderInt8": true,
+-          "storageBuffer8BitAccess": true,
+           "scalarBlockLayout": true,
+           "uniformBufferStandardLayout": true,
+           "vulkanMemoryModel": true,
+diff --git a/crates/metal2vulkan/src/tests/engine_access.rs b/crates/metal2vulkan/src/tests/engine_access.rs
+index fb524c44cf94a3188e8759291308def24d2bda9f..0bded00c61d9caf326198672ad4f54c6707da895 100644
+--- a/crates/metal2vulkan/src/tests/engine_access.rs
++++ b/crates/metal2vulkan/src/tests/engine_access.rs
+@@ -1176,12 +1176,13 @@ fn narrow_views_are_declared_where_the_profile_accesses_the_unit() {
+         ("moltenvk-m3", NO16, "store_half", 1, 0, true),
+         ("moltenvk-m3", NO8, "store_half", 2, 0, false),
+         ("moltenvk-m3", NO8, "store_i8", 1, 0, true),
+-        // Without narrow storage access (below the runtime's floor, which requires both widths)
+-        // every sub-word store joins its word; with 8-bit access alone a byte store does not.
++        // Without narrow storage access every sub-word store joins its word. The
++        // runtime-floor profile itself has no 8-bit access (Turnip on Adreno 650):
++        // a byte store there joins its word too.
+         ("runtime-floor", NO_NARROW, "store_half", 1, 0, true),
+         ("runtime-floor", NO_NARROW, "store_i8", 1, 0, true),
+         ("runtime-floor", NO16, "store_half", 1, 0, true),
+-        ("runtime-floor", NO16, "store_i8", 2, 0, false),
++        ("runtime-floor", NO16, "store_i8", 1, 0, true),
+     ];
+     let kernels = leaf_kernels();
+     for (stem, removed, name, data_views, out_views, atomics) in cases {
+diff --git a/scripts/regen-device-profiles/regen_device_profiles.py b/scripts/regen-device-profiles/regen_device_profiles.py
+index d617f47162bb392033617dc812c1157cd876c834..4f295fed45484d28bb8a4b797ea306f6d9eccb9b 100755
+--- a/scripts/regen-device-profiles/regen_device_profiles.py
++++ b/scripts/regen-device-profiles/regen_device_profiles.py
+@@ -131,7 +131,7 @@ RUNTIME_FLOOR = {
+             "shaderStorageTexelBufferArrayDynamicIndexing",
+             "shaderUniformTexelBufferArrayNonUniformIndexing",
+             "shaderStorageTexelBufferArrayNonUniformIndexing", "samplerMirrorClampToEdge",
+-            "shaderInt8", "storageBuffer8BitAccess", "scalarBlockLayout",
++            "shaderInt8", "scalarBlockLayout",
+             "uniformBufferStandardLayout", "vulkanMemoryModel", "vulkanMemoryModelDeviceScope",
+             "shaderSubgroupExtendedTypes", "timelineSemaphore", "hostQueryReset",
+             "shaderOutputLayer")},
